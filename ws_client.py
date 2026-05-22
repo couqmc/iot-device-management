@@ -3,6 +3,7 @@ import threading
 from typing import Callable, Optional
 
 from websocket import WebSocketApp
+from utilities import validate_handshake_payload, HANDSHAKE_CONFIG
 
 
 class WebSocketManager:
@@ -18,6 +19,7 @@ class WebSocketManager:
         self.ws_app = None
         self.ws_thread = None
         self.connected = False
+        self.handshake_sent = False
 
     def connect(self, ws_url: str) -> None:
         if self.connected:
@@ -74,9 +76,38 @@ class WebSocketManager:
         if self.on_status_change:
             self.on_status_change(value)
 
+    def _send_handshake(self) -> None:
+        """Send handshake message after successful connection."""
+        if not HANDSHAKE_CONFIG.get("enabled", True):
+            self.logger.log("Handshake is disabled in configuration.")
+            return
+
+        try:
+            handshake_payload = {
+                "action": "handshake",
+                "clientId": HANDSHAKE_CONFIG.get("clientId", "device-unknown"),
+                "version": HANDSHAKE_CONFIG.get("version", "1.0.0"),
+                "capabilities": HANDSHAKE_CONFIG.get("capabilities", []),
+            }
+
+            # Validate handshake before sending
+            validate_handshake_payload(handshake_payload)
+
+            self.send_json(handshake_payload)
+            self.handshake_sent = True
+            self.logger.log("Handshake message sent successfully.")
+
+        except ValueError as exc:
+            self.logger.log(f"Handshake validation error: {exc}")
+        except Exception as exc:
+            self.logger.log(f"Handshake send error: {exc}")
+
     def _on_open(self, _ws) -> None:
         self._set_connected(True)
         self.logger.log("WebSocket connected.")
+        self.handshake_sent = False
+        # Send handshake automatically after connection
+        self._send_handshake()
 
     def _on_message(self, _ws, message: str) -> None:
         if self.on_message:
